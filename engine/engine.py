@@ -383,6 +383,10 @@ class Engine:
 
         self.objects = []  # spawn された物のリスト
 
+        # 頂点データのキャッシュ（v0.8）：{物のid: (指紋, GPU送信用データ)}
+        # 動いていない物は前回の頂点を使い回す（_object_groups を参照）
+        self._mesh_cache = {}
+
         # カメラ（ドラッグで回転、ホイールでズーム、注視点は cam_target）
         self.yaw, self.pitch, self.distance = 35.0, 25.0, 10.0
         self.cam_target = [0.0, 0.0, 0.0]
@@ -410,6 +414,7 @@ class Engine:
 
     def clear_objects(self):
         self.objects.clear()
+        self._mesh_cache.clear()
 
     # ---------- テクスチャ ----------
     def _get_texture(self, name):
@@ -448,6 +453,19 @@ class Engine:
         return bool(self.keys[getattr(self.pygame, key_name)])
 
     # ---------- 描画 ----------
+    def _object_entries(self, obj, m, p):
+        """1つの物の箱を世界座標の頂点に変換して返す。
+
+        世界変換（回転行列 m と位置 p）は呼び出し側が
+        object_world_transform で求めて渡す。
+        """
+        entries = []
+        for box in obj["boxes"]:
+            corners = box_corners_world(box) @ m.T + p
+            entries.append((corners, box.get("color", [1, 1, 1]),
+                            box.get("textures")))
+        return entries
+
     def _world_entries(self):
         """全オブジェクトの箱を世界座標の頂点に変換して返す（v0.5で刷新）。
 
@@ -457,16 +475,53 @@ class Engine:
         entries = []
         for obj in self.objects:
             m, p = object_world_transform(obj)
-            for box in obj["boxes"]:
-                corners = box_corners_world(box) @ m.T + p
-                entries.append((corners, box.get("color", [1, 1, 1]),
-                                box.get("textures")))
+            entries += self._object_entries(obj, m, p)
         return entries
 
+    @staticmethod
+    def _object_signature(obj, m, p):
+        """物の「前回から変わっていないか」を判定するための指紋。
+
+        世界変換（親の動きも合成済み）と、箱の中身（位置・大きさ・
+        色・回転・せん断・テクスチャ指定）と、面の明るさ設定から作る。
+        値そのものを見るので、箱を直接書き換えた場合も検出できる。
+        """
+        def box_sig(b):
+            tex = b.get("textures")
+            return (
+                tuple(b["center"]), tuple(b["size"]),
+                tuple(b.get("color", (1, 1, 1))),
+                tuple(b["rot"]) if b.get("rot") is not None else None,
+                tuple(b["shear"]) if b.get("shear") is not None else None,
+                tuple(sorted(tex.items())) if tex else None,
+            )
+        return (m.tobytes(), p.tobytes(), tuple(FACE_SHADES),
+                tuple(box_sig(b) for b in obj["boxes"]))
+
+    def _object_groups(self, obj):
+        """1つの物のGPU送信用データを返す（v0.8でキャッシュ追加）。
+
+        前回の描画から物が動いておらず、箱も変わっていなければ、
+        前回作った頂点データをそのまま使い回す。動いた物だけを
+        作り直すので、静かなシーンほど速くなる。
+        """
+        m, p = object_world_transform(obj)
+        sig = self._object_signature(obj, m, p)
+        hit = self._mesh_cache.get(id(obj))
+        if hit is not None and hit[0] == sig:
+            return hit[1]
+        groups = _mesh_from_entries(self._object_entries(obj, m, p))
+        self._mesh_cache[id(obj)] = (sig, groups)
+        return groups
+
     def draw(self):
-        """現在のオブジェクト一覧を描画する。"""
+        """現在のオブジェクト一覧を描画する。
+
+        v0.8：物ごとに頂点データをキャッシュし、動いていない物は
+        前回のデータを使い回す（_object_groups）。描画は物→テクスチャ
+        の順に回すが、奥行きテストが効いているので見た目は変わらない。
+        """
         moderngl = self.moderngl
-        groups = _mesh_from_entries(self._world_entries())
 
         w, h = self.pygame.display.get_window_size()
         mvp = perspective(DEFAULT_FOV, w / h) @ view_matrix(
@@ -475,16 +530,23 @@ class Engine:
         self.prog["mvp"].write(self._mvp_bytes)
 
         self.ctx.clear(*BACKGROUND)
-        for tex_name, (verts, indices) in groups.items():
-            vbo = self.ctx.buffer(verts.tobytes())
-            ibo = self.ctx.buffer(indices.tobytes())
-            vao = self.ctx.vertex_array(
-                self.prog, [(vbo, "3f 3f 2f", "in_pos", "in_color", "in_uv")], ibo)
-            self._get_texture(tex_name).use(0)
-            vao.render(moderngl.TRIANGLES)
-            vao.release()
-            vbo.release()
-            ibo.release()
+        live_ids = set()
+        for obj in self.objects:
+            live_ids.add(id(obj))
+            for tex_name, (verts, indices) in self._object_groups(obj).items():
+                vbo = self.ctx.buffer(verts.tobytes())
+                ibo = self.ctx.buffer(indices.tobytes())
+                vao = self.ctx.vertex_array(
+                    self.prog, [(vbo, "3f 3f 2f", "in_pos", "in_color", "in_uv")], ibo)
+                self._get_texture(tex_name).use(0)
+                vao.render(moderngl.TRIANGLES)
+                vao.release()
+                vbo.release()
+                ibo.release()
+        # 消えた物のキャッシュは捨てる
+        for key in list(self._mesh_cache):
+            if key not in live_ids:
+                del self._mesh_cache[key]
         # 枠線指定があれば、画面更新の直前に重ねて描く
         if self.outline_box is not None:
             self._render_outline(self.outline_box, self.outline_color)
