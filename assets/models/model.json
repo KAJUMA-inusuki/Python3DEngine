@@ -27,7 +27,9 @@
         0,
         0
       ],
-      "texture":"asphalt.png"
+      "textures": {
+        "all": "asphalt.png"
+      }
     }
   ]
 }

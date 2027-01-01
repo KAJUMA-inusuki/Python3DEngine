@@ -43,7 +43,12 @@ def load_model(path):
       shear  : [x方向, z方向, y方向]  せん断※省略可
                x方向：上にいくほど x へずれる / z方向：上にいくほど z へずれる
                y方向：横（x）にいくほど y へずれる（屋根の坂のような傾き）
-      texture: "ファイル名.png"  テクスチャ※省略可（assets/textures 内）
+      textures: {"all": "ファイル名.png", "+z": "看板.png"}
+               テクスチャ（面ごと指定）※省略可（assets/textures 内のPNG）
+               "all" は全面の下地、"+z" のような面キーはその面だけの上書き。
+               面キー："+x" 右 / "-x" 左 / "+y" 上 / "-y" 下 / "+z" 手前 / "-z" 奥
+               例）看板：{"all": "wood.png", "+z": "sign.png"}
+                   → 表（手前）だけ看板絵、他の面は木目になる
     """
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
@@ -164,6 +169,10 @@ FACES = [
 ]
 FACE_UV = [(0, 0), (1, 0), (1, 1), (0, 1)]  # 旧・共通UV（現在は下の面別UVを使用）
 
+# 面の名前（FACES と同じ順番：奥, 手前, 左, 右, 上, 下）
+# テクスチャの面指定（textures の面キー）はこの名前で書く
+FACE_KEYS = ["-z", "+z", "-x", "+x", "+y", "-y"]
+
 # 面ごとのUV（外側から見て文字が鏡像にならないよう、面ごとに調整したもの）
 # FACES と同じ順番：奥, 手前, 左, 右, 上, 下
 FACE_UVS = [
@@ -177,16 +186,24 @@ FACE_UVS = [
 
 
 def _mesh_from_entries(entries):
-    """（頂点8個・色・テクスチャ名）のリストからGPU送信用データを組む。
+    """（頂点8個・色・テクスチャ指定）のリストからGPU送信用データを組む。
 
     戻り値： {テクスチャ名: (頂点配列, インデックス配列)}
     テクスチャごとに分けるのは、描画時にテクスチャを切り替えるため。
     頂点1個 = 位置3 + 色3 + UV2 = 8個の float。
+
+    テクスチャ指定（textures）は面ごとに解決する（v0.6で刷新）：
+      その面のキー（"+z" など）があればそれ、無ければ "all"、
+      どちらも無ければテクスチャ無し（None = 白）。
     """
     groups = {}
-    for corners, color, tex in entries:
-        verts, indices = groups.setdefault(tex, ([], []))
-        for face, uvs, shade in zip(FACES, FACE_UVS, FACE_SHADES):
+    for corners, color, textures in entries:
+        for face, uvs, shade, key in zip(FACES, FACE_UVS, FACE_SHADES,
+                                         FACE_KEYS):
+            tex = None
+            if textures:
+                tex = textures.get(key, textures.get("all"))
+            verts, indices = groups.setdefault(tex, ([], []))
             base = len(verts) // 8
             for i, (u, v) in zip(face, uvs):
                 x, y, z = corners[i]
@@ -201,7 +218,7 @@ def _mesh_from_entries(entries):
 def build_mesh(boxes):
     """箱リストをGPU送信用の頂点データに変換する。"""
     return _mesh_from_entries(
-        [(box_corners_world(b), b.get("color", [1, 1, 1]), b.get("texture"))
+        [(box_corners_world(b), b.get("color", [1, 1, 1]), b.get("textures"))
          for b in boxes])
 
 
@@ -431,7 +448,7 @@ class Engine:
             for box in obj["boxes"]:
                 corners = box_corners_world(box) @ m.T + p
                 entries.append((corners, box.get("color", [1, 1, 1]),
-                                box.get("texture")))
+                                box.get("textures")))
         return entries
 
     def draw(self):

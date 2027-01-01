@@ -36,9 +36,11 @@ Python3DEngine/
 ## 共通形式（3ツールをつなぐ約束）
 
 - モデルは JSON：箱のリスト。各箱は center / size / color が必須で、
-  rot（回転・度）/ shear（せん断）/ texture（PNGファイル名）は任意
+  rot（回転・度）/ shear（せん断）/ textures（面ごとのテクスチャ）は任意
 - テクスチャは PNG：assets/textures に置き、箱データに
-  `"texture": "texture.png"` と書くとその箱に貼られる
+  `"textures": {"all": "wood.png", "+z": "sign.png"}` と書く。
+  "all" は全面の下地、面キー（"+x" 右 / "-x" 左 / "+y" 上 / "-y" 下 /
+  "+z" 手前 / "-z" 奥）はその面だけの上書き（v0.6〜。旧 "texture" 形式は廃止）
 
 ## 座標系の約束（このプロジェクトの仕様）
 
