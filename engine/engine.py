@@ -26,7 +26,7 @@ BACKGROUND = (0.07, 0.09, 0.13)  # 背景色（紺色。0〜1のRGB）
 DEFAULT_FOV = 50                 # 画角（大きいほど広角で歪む）
 
 # 面ごとの明るさ（光源計算の代わり。上が1.0で一番明るい）
-FACE_SHADES = [0.80, 0.80, 0.70, 0.70, 1.00, 0.40]  # -Z,+Z,-X,+X,+Y,-Y
+FACE_SHADES = [0.55, 0.75, 0.65, 0.85, 1.00, 0.40]  # 奥,手前,左,右,上,下
 
 
 # ============================================================
@@ -56,9 +56,21 @@ def load_model(path):
 
 
 def save_model(path, boxes, name="model"):
-    """箱のリストをモデルJSONとして保存する（モデラーが使う）。"""
+    """箱のリストをモデルJSONとして保存する（モデラーが使う）。
+
+    書式は「1箱＝1行」。箱の数が多くても全体を見渡しやすく、
+    手で書き換える時も目的の箱を探しやすい（v0.7で変更。
+    それまでは indent=2 の細かく改行する書式だった）。
+    読み込み（load_model）は書式を問わないので、旧書式のファイルも
+    そのまま読める。
+    """
+    lines = [json.dumps(b, ensure_ascii=False, sort_keys=True)
+             for b in boxes]
+    body = ",\n  ".join(lines) if lines else ""
+    text = ('{\n  "name": ' + json.dumps(name, ensure_ascii=False)
+            + ',\n  "boxes": [\n  ' + body + '\n  ]\n}\n')
     with open(path, "w", encoding="utf-8") as f:
-        json.dump({"name": name, "boxes": boxes}, f, ensure_ascii=False, indent=2)
+        f.write(text)
 
 
 # ============================================================
