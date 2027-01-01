@@ -30,6 +30,38 @@
       "textures": {
         "all": "asphalt.png"
       }
+    },
+    {
+      "center": [
+        -1.75,
+        1.25,
+        0.0
+      ],
+      "size": [
+        1.25,
+        1.25,
+        0.5
+      ],
+      "color": [
+        0.85,
+        0.3,
+        0.25
+      ],
+      "rot": [
+        0,
+        0,
+        0
+      ],
+      "shear": [
+        0.0,
+        -0.7,
+        0
+      ],
+      "textures": {
+        "all": "wood.png",
+        "+z": "texture.png",
+        "-z": "texture.png"
+      }
     }
   ]
 }
